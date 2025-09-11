@@ -28,7 +28,7 @@ app.use('/api/meals', mealRoutes);
 app.use('/api/orders', orderRoutes);
 
 //Basic healthcheck
-app.get('/api/health', (_req, res) => res.json({ ok: true }));
+app.get('/', (_req, res) => res.redirect('/api/docs'));
 
 //Error Handler
 app.use((err, _req, res, _next) => {
