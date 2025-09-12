@@ -1,5 +1,6 @@
 import axios from 'axios';
+const base = import.meta.env.VITE_API_BASE || 'http://localhost:4000/api';
 export const http = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE,
-  withCredentials: true, // send/receive HttpOnly cookie JWT
+  baseURL: base,
+  withCredentials: true,
 });

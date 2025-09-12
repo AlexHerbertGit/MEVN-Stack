@@ -15,7 +15,13 @@
     <p>{{ m.description }}</p>
     <small>Available: {{ m.qtyAvailable }}</small>
     <div v-if="auth.role==='beneficiary'">
-      <button :disabled="placing" @click="order(m._id)">Order (1 token)</button>
+      <button
+      :disabled="placing || m.qtyAvailable < 1"
+      @click="order(m._id)"
+>
+      Order (1 token)
+      </button>
+      <small v-if="m.qtyAvailable < 1" style="color:#b00">Out of stock</small>
     </div>
   </div>
 </template>
@@ -38,8 +44,15 @@ async function create() {
 }
 async function order(mealId) {
   placing.value = true;
-  try { await http.post('/orders', { mealId }); await load(); }
-  finally { placing.value = false; }
+  try {
+    await http.post('/orders', { mealId });
+    await load(); // refresh list so qtyAvailable decrements
+  } catch (e) {
+    // show the exact server message (great for debugging)
+    alert(e.response?.data?.error || 'Order failed');
+  } finally {
+    placing.value = false;
+  }
 }
 onMounted(load);
 </script>

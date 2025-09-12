@@ -2,7 +2,7 @@ import { defineStore } from 'pinia';
 import { http } from '../lib/http';
 
 export const useAuthStore = defineStore('auth', {
-  state: () => ({ user: null, loading: false, error: null }),
+  state: () => ({ user: null, loading: false, error: null, hydrated: false }),
   getters: {
     isAuthed: (s) => !!s.user,
     tokenBalance: (s) => s.user?.tokenBalance ?? 0,
@@ -13,7 +13,7 @@ export const useAuthStore = defineStore('auth', {
       this.error = null; this.loading = true;
       try {
         const { data } = await http.post('/auth/register', payload);
-        this.user = data; // API returns user object
+        this.user = data;
       } catch (e) { this.error = e.response?.data?.error || 'Register failed'; }
       finally { this.loading = false; }
     },
@@ -29,7 +29,11 @@ export const useAuthStore = defineStore('auth', {
       try {
         const { data } = await http.get('/auth/me');
         this.user = data;
-      } catch { this.user = null; }
+      } catch {
+        this.user = null;
+      } finally {
+        this.hydrated = true;      // <-- key line
+      }
     },
     async logout() {
       try { await http.post('/auth/logout'); } catch {}
