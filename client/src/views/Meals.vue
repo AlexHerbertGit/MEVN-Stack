@@ -13,7 +13,7 @@
   <div v-for="m in meals" :key="m._id" class="card">
     <h3>{{ m.title }}</h3>
     <p>{{ m.description }}</p>
-    <small>Available: {{ m.qtyAvailable }}</small>
+    <small>Available: {{ m.qtyAvailable ?? 0 }}</small>
     <div v-if="auth.role==='beneficiary'">
       <button
       :disabled="placing || m.qtyAvailable < 1"

@@ -1,6 +1,5 @@
 // Order Controller
 
-const mongoose = require('mongoose');
 const Meal = require('../models/Meal');
 const User = require('../models/User');
 const Order = require('../models/Order');
@@ -11,34 +10,32 @@ async function placeOrder(req, res) {
     const beneficiaryId = req.user.id;
     const { mealId } = req.body;
 
-    // 1) Decrement meal qty if > 0
-    const mealUpd = await Meal.updateOne(
+    // Atomically decrement meal qty if > 0 and return the meal doc
+    const meal = await Meal.findOneAndUpdate(
       { _id: mealId, qtyAvailable: { $gt: 0 } },
-      { $inc: { qtyAvailable: -1 } }
+      { $inc: { qtyAvailable: -1 } },
+      { new: true, lean: true }
     );
-    if (mealUpd.modifiedCount !== 1) {
-      return res.status(400).json({ error: 'Meal unavailable' });
-    }
+    if (!meal) return res.status(400).json({ error: 'Meal unavailable' });
 
-    // 2) Decrement tokens if >= 1 and role=beneficiary
-    const benUpd = await User.updateOne(
+    // Decrement tokens only if beneficiary has >=1
+    const ben = await User.findOneAndUpdate(
       { _id: beneficiaryId, role: 'beneficiary', tokenBalance: { $gte: 1 } },
-      { $inc: { tokenBalance: -1 } }
+      { $inc: { tokenBalance: -1 } },
+      { new: true, lean: true }
     );
-    if (benUpd.modifiedCount !== 1) {
-      // roll back meal decrement
+    if (!ben) {
+      // Roll back meal decrement
       await Meal.updateOne({ _id: mealId }, { $inc: { qtyAvailable: +1 } });
       return res.status(400).json({ error: 'Insufficient tokens' });
     }
 
-    // 3) Read the meal (to get memberId) and create order
-    const meal = await Meal.findById(mealId).lean();
     const order = await Order.create({
       mealId,
       beneficiaryId,
       memberId: meal.memberId,
       status: 'pending',
-      costTokens: 1
+      costTokens: 1,
     });
 
     return res.status(201).json(order);
@@ -47,32 +44,82 @@ async function placeOrder(req, res) {
   }
 }
 
-// Member accepts an order (token redemption is reflected by the pending→accepted state)
+// Member accepts an order (pending -> accepted)
 async function acceptOrder(req, res) {
-  const memberId = req.user.id;
-  const { id } = req.params;
+  try {
+    const memberId = req.user.id;
+    const { id } = req.params;
 
-  const order = await Order.findOne({ _id: id, memberId });
-  if (!order) return res.status(404).json({ error: 'Order not found' });
-  if (order.status !== 'pending') return res.status(409).json({ error: 'Order not pending' });
+    const order = await Order.findOne({ _id: id, memberId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (order.status !== 'pending') return res.status(409).json({ error: 'Order not pending' });
 
-  order.status = 'accepted';
-  await order.save();
-  res.json(order);
+    order.status = 'accepted';
+    order.acceptedAt = new Date();
+    await order.save();
+
+    return res.json(order);
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
+  }
+}
+
+// Cancel a pending order -> refund tokens & restock qty
+async function cancelOrder(req, res) {
+  try {
+    const actorId = req.user.id;
+    const { id } = req.params;
+
+    const order = await Order.findById(id);
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (order.status !== 'pending') return res.status(409).json({ error: 'Order not pending' });
+
+    const isActor =
+      order.beneficiaryId.toString() === actorId ||
+      order.memberId.toString() === actorId;
+    if (!isActor) return res.status(403).json({ error: 'Forbidden' });
+
+    await User.updateOne(
+      { _id: order.beneficiaryId },
+      { $inc: { tokenBalance: +order.costTokens } }
+    );
+    await Meal.updateOne(
+      { _id: order.mealId },
+      { $inc: { qtyAvailable: +1 } }
+    );
+
+    order.status = 'cancelled';
+    order.cancelledAt = new Date();
+    await order.save();
+
+    return res.json(order);
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
+  }
 }
 
 // Get orders by role (minimal dashboard feed)
 async function listOrders(req, res) {
-  const role = req.query.role;
-  if (role === 'member') {
-    const orders = await Order.find({ memberId: req.user.id }).sort({ createdAt: -1 }).lean();
-    return res.json(orders);
+  try {
+    const role = req.query.role;
+    if (role === 'member') {
+      const orders = await Order.find({ memberId: req.user.id })
+        .sort({ createdAt: -1 })
+        .populate('mealId', 'title')
+        .lean();
+      return res.json(orders);
+    }
+    if (role === 'beneficiary') {
+      const orders = await Order.find({ beneficiaryId: req.user.id })
+        .sort({ createdAt: -1 })
+        .populate('mealId', 'title')
+        .lean();
+      return res.json(orders);
+    }
+    return res.status(400).json({ error: 'role query must be member|beneficiary' });
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
   }
-  if (role === 'beneficiary') {
-    const orders = await Order.find({ beneficiaryId: req.user.id }).sort({ createdAt: -1 }).lean();
-    return res.json(orders);
-  }
-  return res.status(400).json({ error: 'role query must be member|beneficiary' });
 }
 
-module.exports = { placeOrder, acceptOrder, listOrders };
+module.exports = { placeOrder, acceptOrder, cancelOrder, listOrders };
